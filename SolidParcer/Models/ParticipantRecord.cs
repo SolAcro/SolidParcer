@@ -38,5 +38,17 @@ public class ParticipantRecord
     /// Категория (если есть)
     /// </summary>
     public string Category { get; set; }
+    /// <summary>
+    /// Клуб / команда (если есть)
+    /// </summary>
+    public string Club { get; set; }
+    /// <summary>
+    /// Год рождения (если удалось получить)
+    /// </summary>
+    public int? BirthYear { get; set; }
+    /// <summary>
+    /// Страна (ISO-3, напр. SLO, ITA, RUS)
+    /// </summary>
+    public string Country { get; set; }
 
 }

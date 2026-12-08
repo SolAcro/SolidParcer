@@ -3,9 +3,6 @@ using SolidParcer.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading.Tasks;
 
 namespace SolidParcer.Services
 {
@@ -15,16 +12,16 @@ namespace SolidParcer.Services
         {
             foreach (var rec in records)
             {
-                string detected = DetectGender(rec.FirstName, rec.LastName); 
+                // ★ Если пол уже заполнен (например, взят из протокола) — НЕ перезаписываем
+                if (rec.Gender == "М" || rec.Gender == "Ж")
+                    continue;
+
+                string detected = DetectGender(rec.FirstName, rec.LastName);
 
                 if (!string.IsNullOrEmpty(detected))
-                {
                     rec.Gender = detected;
-                }
                 else
-                {
                     rec.Gender = "";
-                }
             }
         }
 
@@ -46,7 +43,6 @@ namespace SolidParcer.Services
             if (string.IsNullOrWhiteSpace(firstName))
                 return null;
 
-            // Исключения для имен, которые неправильно определены в датасетах
             var femaleExceptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "Катя"
@@ -59,9 +55,7 @@ namespace SolidParcer.Services
             if (genderMap != null)
             {
                 if (genderMap.TryGetValue(normalizedName, out string genderFromDict))
-                {
                     return genderFromDict;
-                }
             }
 
             return DetectGenderByHeuristics(firstName);
@@ -69,25 +63,74 @@ namespace SolidParcer.Services
 
         public void CalculatePlaces(List<ParticipantRecord> records)
         {
-            // Командные записи не пересчитываем — у них место уже расставлено по командам
             bool IsTeamRecord(ParticipantRecord r) =>
                 !string.IsNullOrEmpty(r.Format) &&
                 r.Format.IndexOf("команд", StringComparison.OrdinalIgnoreCase) >= 0;
 
-            var finished = records
+            var groups = records
                 .Where(r => !IsTeamRecord(r))
+                .GroupBy(r => r.Format ?? "");
+
+            foreach (var group in groups)
+            {
+                foreach (var r in group) r.Place = "";
+
+                var finished = group
+                    .Where(r => r.Status == "finished" && !string.IsNullOrEmpty(r.OfficialTime))
+                    .Select(r => new { Record = r, Time = TryParseTime(r.OfficialTime) })
+                    .Where(x => x.Time.HasValue)
+                    .OrderBy(x => x.Time.Value)
+                    .ThenBy(x => x.Record.Number, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                int place = 1;
+                foreach (var item in finished)
+                {
+                    item.Record.Place = place.ToString();
+                    place++;
+                }
+            }
+        }
+
+        public List<ParticipantRecord> RecalculatePlaces(List<ParticipantRecord> records)
+        {
+            var placeById = new Dictionary<ParticipantRecord, string>();
+
+            var finished = records
                 .Where(r => r.Status == "finished" && !string.IsNullOrEmpty(r.OfficialTime))
                 .Select(r => new { Record = r, Time = TryParseTime(r.OfficialTime) })
                 .Where(x => x.Time.HasValue)
                 .OrderBy(x => x.Time.Value)
+                .ThenBy(x => x.Record.Number, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             int place = 1;
             foreach (var item in finished)
             {
-                item.Record.Place = place.ToString();
+                placeById[item.Record] = place.ToString();
                 place++;
             }
+
+            var result = new List<ParticipantRecord>(records.Count);
+            foreach (var r in records)
+            {
+                result.Add(new ParticipantRecord
+                {
+                    Number = r.Number,
+                    FirstName = r.FirstName,
+                    LastName = r.LastName,
+                    OfficialTime = r.OfficialTime,
+                    Status = r.Status,
+                    Format = r.Format,
+                    Gender = r.Gender,
+                    Category = r.Category,
+                    Club = r.Club,
+                    Country = r.Country,
+                    BirthYear = r.BirthYear,
+                    Place = placeById.TryGetValue(r, out var p) ? p : ""
+                });
+            }
+            return result;
         }
 
         private TimeSpan? TryParseTime(string timeStr)
@@ -97,7 +140,6 @@ namespace SolidParcer.Services
             string cleaned = timeStr.Trim();
             var parts = cleaned.Split(':');
 
-            // HH:MM:SS.ms  (основной формат после NormalizeTime)
             if (parts.Length == 3)
             {
                 string secPart = parts[2];
@@ -119,7 +161,6 @@ namespace SolidParcer.Services
                 }
             }
 
-            // MM:SS  (фолбэк, на всякий случай)
             if (parts.Length == 2 &&
                 int.TryParse(parts[0], out int mm) &&
                 int.TryParse(parts[1], out int ss))
@@ -127,7 +168,6 @@ namespace SolidParcer.Services
                 return new TimeSpan(0, mm, ss);
             }
 
-            // Общий фолбэк
             if (TimeSpan.TryParse(cleaned, out var ts))
                 return ts;
 
@@ -137,7 +177,7 @@ namespace SolidParcer.Services
         public List<ParticipantRecord> RemoveDuplicates(List<ParticipantRecord> records)
         {
             return records
-                .GroupBy(r => $"{r.Number}|{r.FirstName}|{r.LastName}")
+                .GroupBy(r => $"{r.Format}|{r.Number}|{r.FirstName}|{r.LastName}")
                 .Select(g => g.First())
                 .ToList();
         }
